@@ -1,0 +1,7 @@
+# dsh-prompt-optimizer bundle patch.
+# Loaded when the package is installed as a profile bundle
+# (`dsh plugin --profile <profile> add <package>`), or mount this row manually
+# in a profile cordis.patch.yml with an absolute path to lib/index.js.
+- insert:
+    - id: prompt-optimizer
+      name: 'dsh-prompt-optimizer'
