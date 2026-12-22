@@ -75,6 +75,11 @@ const server = http.createServer(async (req, res) => {
   else if (draft.includes('__LABEL__')) answer = '优化后的提示词：\n请列出三条建议。'
   else answer = `优化后：${draft.trim()}\n\n请按以下要求输出：\n1. 明确目标与范围\n2. 使用简洁的分点结构`
 
+  if (draft.includes('__SLOW__')) {
+    await new Promise(resolve => setTimeout(resolve, 1800))
+    if (res.destroyed || req.destroyed) return
+  }
+
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-cache',

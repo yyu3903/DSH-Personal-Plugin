@@ -80,12 +80,14 @@ function createStreamAccumulator() {
   const partials = new Map()
   const order = []
   let finishReason
+  let hasToolCall = false
 
   return {
     push(chunk) {
       if (!chunk || typeof chunk !== 'object') return
       switch (chunk.type) {
         case 'block-start': {
+          if (chunk.blockType === 'tool-call') hasToolCall = true
           if (!partials.has(chunk.index)) {
             partials.set(chunk.index, {
               type: typeof chunk.blockType === 'string' ? chunk.blockType : 'unknown',
@@ -94,6 +96,10 @@ function createStreamAccumulator() {
             })
             order.push(chunk.index)
           }
+          break
+        }
+        case 'tool-call-delta': {
+          hasToolCall = true
           break
         }
         case 'text-delta':
@@ -114,6 +120,7 @@ function createStreamAccumulator() {
             partials.set(chunk.index, partial)
             order.push(chunk.index)
           }
+          if (chunk.block?.type === 'tool-call') hasToolCall = true
           if (partial.closed === undefined) partial.closed = chunk.block
           break
         }
@@ -121,26 +128,29 @@ function createStreamAccumulator() {
           finishReason = chunk.reason
           break
         default:
-          // usage / tool-call-delta and future chunk kinds do not affect text.
+          // usage and unknown chunk kinds do not affect text.
           break
       }
     },
 
-    /** Concatenate text blocks in stream order; block-end content wins over deltas. */
+    /** Concatenate text blocks in stream order; a non-empty block-end wins over deltas. */
     text() {
       let result = ''
       for (const index of order) {
         const partial = partials.get(index)
         if (!partial) continue
-        if (partial.closed !== undefined) {
-          if (partial.closed?.type === 'text' && typeof partial.closed.text === 'string') {
-            result += partial.closed.text
-          }
-        } else if (partial.type === 'text') {
-          result += partial.text
-        }
+        const closedText = partial.closed?.type === 'text' && typeof partial.closed.text === 'string'
+          ? partial.closed.text
+          : ''
+        if (closedText !== '') result += closedText
+        else if (partial.type === 'text') result += partial.text
       }
       return result
+    },
+
+    /** True when the stream contained any tool-call attempt. */
+    hasToolCalls() {
+      return hasToolCall
     },
 
     finish() {
@@ -183,7 +193,9 @@ async function optimizePrompt(ctx, request, signal) {
   }
   if (finish.kind === 'aborted') throw codedError('model request aborted', 'ABORTED')
   if (finish.kind === 'max-tokens') throw codedError('optimized prompt was truncated', 'TRUNCATED')
-  if (finish.kind === 'tool-calls') throw codedError('model returned tool calls instead of text', 'UNEXPECTED_TOOL_CALLS')
+  if (finish.kind === 'tool-calls' || accumulator.hasToolCalls()) {
+    throw codedError('model returned tool calls instead of text', 'UNEXPECTED_TOOL_CALLS')
+  }
 
   const optimized = sanitizeOptimizedPrompt(accumulator.text())
   if (optimized === '') throw codedError('model returned no usable text', 'EMPTY_OUTPUT')

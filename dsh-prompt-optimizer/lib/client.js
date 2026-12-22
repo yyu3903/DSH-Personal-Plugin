@@ -220,6 +220,17 @@ window.__ModuleLoader__.load({
         setToast((current) => (current !== null && current.id === id ? null : current))
       }, [])
 
+      const cancelInFlight = useCallback((silent) => {
+        const controller = inFlightRef.current
+        if (controller === null) return false
+        inFlightRef.current = null
+        busyRef.current = false
+        controller.abort()
+        if (mountedRef.current) setBusy(false)
+        if (!silent) showToast('已取消优化，已保留原文', 'info')
+        return true
+      }, [showToast])
+
       useEffect(() => {
         mountedRef.current = true
         return () => {
@@ -233,8 +244,19 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const lastSessionRef = useRef(sessionId)
+      useEffect(() => {
+        if (lastSessionRef.current === sessionId) return
+        lastSessionRef.current = sessionId
+        cancelInFlight(true)
+      }, [sessionId, cancelInFlight])
+
       const handleClick = useCallback(async () => {
-        if (busyRef.current || locked) return
+        if (busyRef.current) {
+          cancelInFlight(false)
+          return
+        }
+        if (locked) return
         const original = typeof draftRef.current === 'string' ? draftRef.current : ''
         const trimmed = original.trim()
         if (trimmed === '') {
@@ -292,6 +314,7 @@ window.__ModuleLoader__.load({
           showToast('已优化并回填到输入框，不会自动发送', 'success')
         } catch {
           if (!mountedRef.current) return
+          if (inFlightRef.current !== controller) return
           if (timedOut) showToast('优化超时，已保留原文，请稍后重试', 'error')
           else if (!controller.signal.aborted) showToast('优化失败：无法连接到本地优化服务，已保留原文', 'error')
         } finally {
@@ -302,7 +325,7 @@ window.__ModuleLoader__.load({
             if (mountedRef.current) setBusy(false)
           }
         }
-      }, [inputActions, locked, request, showToast])
+      }, [cancelInFlight, inputActions, locked, request, showToast])
 
       const toastElement = toast === null
         ? null
@@ -334,10 +357,10 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           className: 'dsh-po-btn',
-          disabled: busy || Boolean(locked),
-          'aria-label': busy ? '正在优化提示词' : '优化提示词',
+          disabled: !busy && Boolean(locked),
+          'aria-label': busy ? '取消优化提示词' : '优化提示词',
           'aria-busy': busy ? 'true' : undefined,
-          title: busy ? '正在优化提示词…' : '用当前模型优化输入框里的提示词（不会自动发送）',
+          title: busy ? '正在优化提示词，点击可取消' : '用当前模型优化输入框里的提示词（不会自动发送）',
           onMouseDown: (event) => { event.preventDefault() },
           onClick: handleClick,
         }, busy ? spinnerIcon : sparkleIcon, h('span', null, busy ? '优化中' : '优化提示词')),
